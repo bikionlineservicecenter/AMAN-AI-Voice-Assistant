@@ -216,7 +216,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     override fun onResume(){super.onResume();active=true;resumeWake()}
     override fun onPause(){active=false;stopListening();super.onPause()}
     override fun onDestroy(){handler.removeCallbacksAndMessages(null);stopListening();tts?.stop();tts?.shutdown();super.onDestroy()}
-    inner class Orb:View(this){
+    inner class Orb:View(this@MainActivity){
         private val p=Paint(Paint.ANTI_ALIAS_FLAG)
         var level=0f;set(v){field=v;invalidate()}
         override fun onDraw(c:Canvas){
@@ -229,7 +229,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             p.color=Color.rgb(39,119,219);p.strokeWidth=dp(2).toFloat();c.drawArc(x-r*.82f,y-r*.82f,x+r*.82f,y+r*.82f,-t,130f,false,p)
             p.style=Paint.Style.FILL;p.color=cyan;p.typeface=Typeface.create("sans-serif-light",Typeface.BOLD);p.textAlign=Paint.Align.CENTER;p.textSize=r*.78f;c.drawText("A",x,y+r*.28f,p)
             val yy=height*.91f;p.strokeWidth=dp(2).toFloat();p.strokeCap=Paint.Cap.ROUND
-            for(i in -25..25){val a=abs(sin(i*.72+t*.05))*exp(-abs(i)/12.0);val h=(2+a*(10+level*26))*resources.displayMetrics.density;p.color=if(i%3==0)Color.WHITE else cyan;val xx=x+i*width/60f;c.drawLine(xx,yy-h,xx,yy+h,p)}
+            for(i in -25..25){val a=abs(sin(i*.72+t*.05))*exp(-abs(i)/12.0);val h=((2+a*(10+level*26))*resources.displayMetrics.density).toFloat();p.color=if(i%3==0)Color.WHITE else cyan;val xx=x+i*width/60f;c.drawLine(xx,yy-h,xx,yy+h,p)}
             if(isShown)postInvalidateDelayed(40)
         }
     }

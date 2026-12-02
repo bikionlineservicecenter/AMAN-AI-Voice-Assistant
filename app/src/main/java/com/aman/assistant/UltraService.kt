@@ -160,7 +160,7 @@ class UltraService:Service(),RecognitionListener,TextToSpeech.OnInitListener{
             has("search","সার্চ","খুঁজে","खोज")->{val query=q.replace(Regex("search|সার্চ|খুঁজে|খোঁজো|खोज"),"").trim();launch(Intent(Intent.ACTION_VIEW,Uri.parse("https://www.google.com/search?q="+URLEncoder.encode(query,"UTF-8"))),"Search")}
             has("hello","হ্যালো","কেমন আছ","how are you","नमस्ते","कैसे हो")->say(local("আমি ভালো আছি। বলুন কী করতে পারি?","मैं ठीक हूँ। बताइए क्या करूँ?","I am fine. How can I help?"))
             else->say(local("এই নির্দেশটি এখনো সমর্থিত নয়। আমি খবর, আবহাওয়া ও ফোনের সাধারণ কাজ করতে পারি।","यह निर्देश अभी उपलब्ध नहीं है।","This command is not supported yet. Try news, weather or phone controls."))
-        }}catch(e:Exception){say(local("কাজটি করা গেল না। অনুমতি বা পরিষেবা পরীক্ষা করুন।","काम नहीं हो पाया।","Could not complete the action. Check permissions or service.")}
+        }}catch(e:Exception){say(local("কাজটি করা গেল না। অনুমতি বা পরিষেবা পরীক্ষা করুন।","काम नहीं हो पाया।","Could not complete the action. Check permissions or service."))}
     }
     private fun read(url:String):String{val c=URL(url).openConnection() as HttpURLConnection;return try{c.connectTimeout=6000;c.readTimeout=8000;c.setRequestProperty("User-Agent","AMAN Ultra Android");c.inputStream.bufferedReader().use{it.readText()}}finally{c.disconnect()}}
     private fun fetchNews(world:Boolean,bengal:Boolean){

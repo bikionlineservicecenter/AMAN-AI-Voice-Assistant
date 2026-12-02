@@ -52,13 +52,14 @@ class MainActivity: Activity(){
         setup.addView(city)
         setup.addView(button("Save city & hide setup"){prefs.edit().putString("city",city.text.toString().trim().ifEmpty{"Malda"}).apply();setup.visibility=View.GONE})
         col.addView(button("Setup / privacy / stop"){setup.visibility=if(setup.visibility==View.VISIBLE)View.GONE else View.VISIBLE})
-        setup.addView(button("Stop listening"){stopService(Intent(this,UltraService::class.java))})
+        setup.addView(button("Stop listening"){prefs.edit().putBoolean("enabled",false).apply();stopService(Intent(this,UltraService::class.java))})
         setContentView(scroll)
         if(prefs.getBoolean("enabled",false)&&checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED){startAssistant();setup.visibility=View.GONE}
     }
     private fun enable(){
         val needed=mutableListOf<String>()
         if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED)needed.add(Manifest.permission.RECORD_AUDIO)
+        if(checkSelfPermission(Manifest.permission.CAMERA)!=PackageManager.PERMISSION_GRANTED)needed.add(Manifest.permission.CAMERA)
         if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)needed.add(Manifest.permission.POST_NOTIFICATIONS)
         if(needed.isNotEmpty())requestPermissions(needed.toTypedArray(),9)else startAssistant()
     }

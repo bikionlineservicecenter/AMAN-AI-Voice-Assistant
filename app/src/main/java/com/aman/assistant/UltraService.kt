@@ -34,6 +34,7 @@ class UltraService:Service(),RecognitionListener,TextToSpeech.OnInitListener{
     private var lang="bn-IN"
     private var started=false
     private var recognizerEpoch=0
+    private var voiceFallback=false
     override fun onBind(i:Intent?)=null
     override fun onCreate(){super.onCreate();instance=this;tts=TextToSpeech(this,this)}
     override fun onStartCommand(i:Intent?,flags:Int,id:Int):Int{
@@ -63,7 +64,7 @@ class UltraService:Service(),RecognitionListener,TextToSpeech.OnInitListener{
         if(!SpeechRecognizer.isRecognitionAvailable(this)){state="Speech recognition service unavailable";return}
         try{
             sr?.destroy()
-            sr=if(Build.VERSION.SDK_INT>=31&&SpeechRecognizer.isOnDeviceRecognitionAvailable(this)&&attempts==0)SpeechRecognizer.createOnDeviceSpeechRecognizer(this) else SpeechRecognizer.createSpeechRecognizer(this)
+            sr=if(Build.VERSION.SDK_INT>=31&&SpeechRecognizer.isOnDeviceRecognitionAvailable(this)&&!voiceFallback)SpeechRecognizer.createOnDeviceSpeechRecognizer(this) else SpeechRecognizer.createSpeechRecognizer(this)
             sr?.setRecognitionListener(this)
             val intent=Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply{
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
@@ -85,6 +86,7 @@ class UltraService:Service(),RecognitionListener,TextToSpeech.OnInitListener{
     override fun onError(e:Int){
         if(!running||speaking||busy)return
         attempts=(attempts+1).coerceAtMost(8)
+        if(e==12||e==13||e==5||e==3)voiceFallback=true
         if(e==9){state="Microphone permission denied";return}
         if(waiting&&attempts>3)waiting=false
         state=if(e==12||e==13)"Voice language fallback" else "STANDBY • VOICE RETRY"
@@ -128,6 +130,7 @@ class UltraService:Service(),RecognitionListener,TextToSpeech.OnInitListener{
         if(i==null)say(name+" unavailable")else launch(i,name)
     }
     private fun command(s:String){
+        if((getSystemService(KEYGUARD_SERVICE) as KeyguardManager).isDeviceLocked){say(local("প্রথমে ফোন আনলক করুন।","पहले फोन अनलॉक करें।","Please unlock your phone first."));return}
         val q=s.lowercase(Locale.ROOT)
         fun has(vararg a:String)=a.any{q.contains(it)}
         try{when{

@@ -42,7 +42,9 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private var active=false
     private var speaking=false
     private var pending=false
-    private var token=""
+    private var voiceDialog=false
+    private var pendingSpeech:String?=null
+    private var launchAfterSpeech:(()->Unit)?=null
     private var torchOn=false
     private lateinit var status:TextView
     private lateinit var activity:TextView
@@ -90,10 +92,12 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         wakeButton=button("Hey Aman  •  OFF"){toggleWake()}
         root.add(wakeButton,44)
         root.add(text("আমি আমান। কী করতে পারি?",18f,Color.WHITE,true).apply{gravity=Gravity.CENTER})
-        mic=button("🎙  TAP TO SPEAK"){if(listening){wake=false;updateWake();stopListening();status.text="Ready"}else{followup=true;startListening()}}
+        mic=button("🎙  TAP TO SPEAK"){if(listening){wake=false;updateWake();stopListening();status.text="Ready"}else{followup=true;openVoiceDialog()}}
         root.add(mic,58)
+        root.add(row(button("বাংলা"){chooseVoice("bn-IN")},button("हिन्दी"){chooseVoice("hi-IN")},button("English"){chooseVoice("en-IN")}))
+        root.add(button("🔊 TEST VOICE / কথা শুনুন"){reply(local("নমস্কার। আমি আমান। আমার কথা শুনতে পাচ্ছেন?","नमस्ते। मैं अमन हूँ। क्या आप मेरी आवाज़ सुन रहे हैं?","Hello. I am Aman. Can you hear me?"))})
         root.add(text("QUICK ACTIONS",11f,muted,true))
-        root.add(row(button("◉ Voice"){followup=true;startListening()},button("▤ AI Chat"){input.requestFocus();(getSystemService(INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).showSoftInput(input,android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT)},button("▣ Apps"){apps()}))
+        root.add(row(button("◉ Voice"){followup=true;openVoiceDialog()},button("▤ Commands"){input.requestFocus();(getSystemService(INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).showSoftInput(input,android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT)},button("▣ Apps"){apps()}))
         root.add(row(button("☎ Phone"){launch(Intent(Intent.ACTION_DIAL),"Phone")},button("WhatsApp"){openApp("com.whatsapp","WhatsApp","com.whatsapp.w4b")},button("▱ Files"){files()}))
         root.add(row(button("◈ Torch"){torch(!torchOn)},button("◷ Alarm"){launch(Intent(AlarmClock.ACTION_SET_ALARM),"Alarm")},button("▣ Camera"){launch(Intent("android.media.action.IMAGE_CAPTURE"),"Camera")}))
         root.add(text("COMMAND CENTER",11f,muted,true))
@@ -102,22 +106,59 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         root.add(button("SEND COMMAND  ›"){val s=input.text.toString().trim();if(s.isNotEmpty()){input.setText("");command(s)}})
         activity=text("No commands yet",14f,Color.WHITE).apply {background=bg();setPadding(dp(14),dp(14),dp(14),dp(14));minHeight=dp(76)}
         root.add(text("LAST ACTIVITY",11f,muted,true));root.add(activity)
-        root.add(button("Permissions & AI settings"){settings()})
-        root.add(text("v2.0 • Wake mode works while this screen is open. Online AI requires your own API key.",11f,muted))
+        root.add(button("Voice & Permissions"){settings()})
+        root.add(text("v2.1 • Local assistant • No API key. General AI chat is not included. Wake mode: app open only.",11f,muted))
         setContentView(sc)
         tts=TextToSpeech(this,this)
     }
-    override fun onInit(code:Int){ttsReady=code==TextToSpeech.SUCCESS;if(ttsReady){tts?.language=Locale.forLanguageTag(language);tts?.setOnUtteranceProgressListener(object:UtteranceProgressListener(){
-        override fun onStart(id:String?){}
-        override fun onDone(id:String?){runOnUiThread{speaking=false;resumeWake()}}
-        @Deprecated("Deprecated in Java") override fun onError(id:String?){runOnUiThread{speaking=false;resumeWake()}}
-    })}}
+    override fun onInit(code:Int){
+        ttsReady=code==TextToSpeech.SUCCESS
+        if(ttsReady){
+            tts?.setOnUtteranceProgressListener(object:UtteranceProgressListener(){
+                override fun onStart(id:String?){}
+                override fun onDone(id:String?){runOnUiThread{finishSpeech()}}
+                @Deprecated("Deprecated in Java") override fun onError(id:String?){runOnUiThread{status.text="Voice playback failed — text response available";finishSpeech()}}
+            })
+            val queued=pendingSpeech;pendingSpeech=null
+            if(queued!=null)speak(queued)
+        }else{pendingSpeech=null;status.text="Phone speech engine unavailable — text response available"}
+    }
+    private fun finishSpeech(){speaking=false;val action=launchAfterSpeech;launchAfterSpeech=null;if(action!=null)action()else resumeWake()}
+    private fun chooseVoice(tag:String){language=tag;prefs.edit().putString("lang",tag).apply();followup=true;openVoiceDialog()}
+    private fun openVoiceDialog(){
+        if(voiceDialog||isFinishing)return
+        wake=false;updateWake();stopListening();tts?.stop();speaking=false;launchAfterSpeech=null
+        val i=Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply{
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE,language)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE,language)
+            putExtra(RecognizerIntent.EXTRA_PROMPT,local("এখন বলুন","अब बोलिए","Speak now"))
+            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS,5)
+            putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE,false)
+        }
+        try{voiceDialog=true;status.text="OPENING VOICE INPUT…";startActivityForResult(i,31)}
+        catch(e:Exception){voiceDialog=false;followup=true;startListening()}
+    }
+    private fun detectLanguage(s:String){if(s.any{it in '\u0980'..'\u09ff'})language="bn-IN" else if(s.any{it in '\u0900'..'\u097f'})language="hi-IN" else if(s.any{it in 'A'..'Z'||it in 'a'..'z'})language="en-IN"}
+    private fun speak(s:String){
+        if(!ttsReady){pendingSpeech=s;return}
+        val e=tts?:return
+        val supported=e.setLanguage(Locale.forLanguageTag(language))
+        val phrase=if(supported==TextToSpeech.LANG_MISSING_DATA||supported==TextToSpeech.LANG_NOT_SUPPORTED){
+            if(e.setLanguage(Locale.US)<0){status.text="Speech voice unavailable — read reply on screen";return}
+            status.text="Selected voice unavailable • English audio fallback"
+            if(language=="en-IN")s else "I heard you. Please read my answer on the screen."
+        }else s
+        speaking=true
+        val result=e.speak(phrase.take(500),TextToSpeech.QUEUE_FLUSH,null,"aman-"+SystemClock.uptimeMillis())
+        if(result!=TextToSpeech.SUCCESS){status.text="Voice playback unavailable — read reply";finishSpeech()}
+    }
     private fun updateWake(){wakeButton.text=if(wake)"Hey Aman  •  ON (APP OPEN)" else "Hey Aman  •  OFF"}
     private fun toggleWake(){wake=!wake;followup=false;updateWake();if(wake)startListening()else{stopListening();status.text="Ready"}}
     private fun stopListening(){listening=false;recognizer?.destroy();recognizer=null;orb.level=0f;mic.text="🎙  TAP TO SPEAK"}
-    private fun resumeWake(){if(wake&&active&&!speaking&&!listening&&!pending)handler.postDelayed({if(wake&&active&&!speaking&&!listening&&!pending)startListening()},700)}
+    private fun resumeWake(){if(wake&&active&&!speaking&&!listening&&!pending&&!voiceDialog)handler.postDelayed({if(wake&&active&&!speaking&&!listening&&!pending)startListening()},700)}
     private fun startListening(){
-        if(!active||listening||speaking||pending)return
+        if(!active||listening||speaking||pending||voiceDialog)return
         if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED){requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO),11);return}
         if(!SpeechRecognizer.isRecognitionAvailable(this)){status.text="Speech service unavailable — use typing";wake=false;updateWake();return}
         try{
@@ -138,7 +179,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                         if(!re.containsMatchIn(s)){resumeWake();return}
                         val cmd=re.replace(s,"").trim()
                         if(cmd.isEmpty()){followup=true;reply(local("হ্যাঁ, বলুন","जी, बोलिए","Yes, tell me"))}else command(cmd)
-                    }else{followup=false;command(s)}
+                    }else{followup=false;detectLanguage(s);command(s)}
                 }
                 override fun onPartialResults(b:Bundle?){}
                 override fun onEvent(e:Int,b:Bundle?){}
@@ -150,10 +191,15 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     override fun onRequestPermissionsResult(r:Int,p:Array<out String>,g:IntArray){super.onRequestPermissionsResult(r,p,g);if(r==11&&g.firstOrNull()==PackageManager.PERMISSION_GRANTED)startListening() else if(r==12&&g.firstOrNull()==PackageManager.PERMISSION_GRANTED)torch(true) else {status.text="Permission not granted";wake=false;updateWake()}}
     private fun local(b:String,h:String,e:String)=when(language){"bn-IN"->b;"hi-IN"->h;else->e}
     private fun reply(s:String){
-        activity.text=s;status.text="AMAN  •  RESPONSE"
-        if(ttsReady&&active){tts?.language=Locale.forLanguageTag(language);speaking=true;val r=tts?.speak(s.take(500),TextToSpeech.QUEUE_FLUSH,null,"reply");if(r!=TextToSpeech.SUCCESS){speaking=false;resumeWake()}}else resumeWake()
+        activity.text=s;status.text="AMAN  •  RESPONSE";speak(s)
+        if(!speaking)resumeWake()
     }
-    private fun launch(i:Intent,label:String){try{startActivity(i);activity.text="Opened: "+label;status.text="ACTION OPENED"}catch(e:Exception){reply("Not available: "+label)}}
+    private fun launch(i:Intent,label:String){
+        val action:()->Unit={try{startActivity(i);activity.text="Opened: "+label;status.text="ACTION OPENED"}catch(e:Exception){reply("Not available: "+label)}}
+        val line=local(label+" খুলছি",label+" खोल रहा हूँ","Opening "+label)
+        activity.text=line
+        if(ttsReady&&active){launchAfterSpeech=action;speak(line);if(!speaking&&launchAfterSpeech!=null)finishSpeech();handler.postDelayed({if(launchAfterSpeech===action)finishSpeech()},4000)}else action()
+    }
     private fun openApp(pkg:String,label:String,alt:String=""){val i=packageManager.getLaunchIntentForPackage(pkg)?:if(alt.isNotEmpty())packageManager.getLaunchIntentForPackage(alt)else null;if(i==null)reply("$label is not installed or available")else launch(i,label)}
     private fun apps(){
         val q=Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
@@ -162,13 +208,13 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         AlertDialog.Builder(this).setTitle("Open an app").setItems(list.map{it.loadLabel(packageManager).toString()}.toTypedArray()){_,n->openApp(list[n].activityInfo.packageName,list[n].loadLabel(packageManager).toString())}.show()
     }
     private fun files(){try{startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"),21)}catch(e:Exception){reply("File picker unavailable")}}
-    override fun onActivityResult(r:Int,c:Int,d:Intent?){super.onActivityResult(r,c,d);if(r==21&&c==RESULT_OK){val u=d?.data?:return;launch(Intent(Intent.ACTION_VIEW).setDataAndType(u,contentResolver.getType(u)).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),"Selected file")}}
+    override fun onActivityResult(r:Int,c:Int,d:Intent?){super.onActivityResult(r,c,d);if(r==31){voiceDialog=false;val heard=d?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull().orEmpty();if(c==RESULT_OK&&heard.isNotBlank()){detectLanguage(heard);followup=false;status.text="Heard: "+heard;handler.postDelayed({if(!isFinishing)command(heard)},180)}else{status.text="No speech received — tap a language to retry";activity.text=local("কথা শোনা যায়নি। আবার বলুন।","आवाज़ नहीं मिली। फिर बोलें।","No speech received. Please try again.")};return};if(r==21&&c==RESULT_OK){val u=d?.data?:return;launch(Intent(Intent.ACTION_VIEW).setDataAndType(u,contentResolver.getType(u)).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),"Selected file")}}
     private fun torch(on:Boolean){
         if(checkSelfPermission(Manifest.permission.CAMERA)!=PackageManager.PERMISSION_GRANTED){requestPermissions(arrayOf(Manifest.permission.CAMERA),12);return}
         try{val cm=getSystemService(CAMERA_SERVICE) as CameraManager;val id=cm.cameraIdList.firstOrNull{cm.getCameraCharacteristics(it).get(android.hardware.camera2.CameraCharacteristics.FLASH_INFO_AVAILABLE)==true};if(id==null){reply("Flash unavailable");return};cm.setTorchMode(id,on);torchOn=on;reply(if(on)"Torch on" else "Torch off")}catch(e:Exception){reply("Torch unavailable")}
     }
     private fun command(s:String){
-        stopListening();activity.text="You: $s"
+        stopListening();detectLanguage(s);activity.text="You: $s"
         val c=s.lowercase(Locale.ROOT)
         fun has(vararg a:String)=a.any{c.contains(it)}
         when {
@@ -184,34 +230,21 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             has("open browser","ব্রাউজার খোলো","ब्राउज़र")->launch(Intent(Intent.ACTION_VIEW,Uri.parse("https://www.google.com")),"Browser")
             has("time","সময়","সময়","সময়টা","समय")->reply(local("এখন সময় ","अभी समय ","The time is ")+java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT,Locale.forLanguageTag(language)).format(java.util.Date()))
             has("date","তারিখ","तारीख")->reply(java.text.DateFormat.getDateInstance(java.text.DateFormat.FULL,Locale.forLanguageTag(language)).format(java.util.Date()))
-            else->online(s)
+            has("who are you","তুমি কে","তোমার নাম","तुम कौन","नाम क्या")->reply(local("আমি আমান, আপনার মোবাইল সহকারী।","मैं अमन, आपका मोबाइल सहायक हूँ।","I am Aman, your mobile assistant."))
+            has("how are you","কেমন আছ","कैसे हो")->reply(local("আমি ভালো আছি। বলুন কী করতে পারি?","मैं ठीक हूँ। बताइए क्या करूँ?","I am fine. How can I help?"))
+            has("hello","hi aman","নমস্কার","হ্যালো","আসসালামু","नमस्ते","हेलो","hey aman","হেই আমান")->reply(local("হ্যালো! আমি শুনছি। বলুন।","नमस्ते! मैं सुन रहा हूँ।","Hello! I am listening."))
+            has("thank","ধন্যবাদ","শুক্রিয়া","धन्यवाद","शुक्रिया")->reply(local("আপনাকে স্বাগতম।","आपका स्वागत है।","You are welcome."))
+            has("battery","ব্যাটারি","बैटरी")-> {val bm=getSystemService(BATTERY_SERVICE) as BatteryManager;val pct=bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY);reply(local("ব্যাটারি ","बैटरी ","Battery ")+pct+"%")}
+            has("help","what can you do","কি করতে পারো","কী করতে পারো","क्या कर सकते")->reply(local("আমি সময়, তারিখ, ব্যাটারি বলতে পারি এবং টর্চ, ক্যামেরা, হোয়াটসঅ্যাপ, ইউটিউব, ফোন ও ফাইল খুলতে পারি।","मैं समय, तारीख, बैटरी बता सकता हूँ और टॉर्च, कैमरा, व्हाट्सऐप, यूट्यूब, फोन व फाइल खोल सकता हूँ।","I can tell the time, date and battery, and open apps, torch, camera, WhatsApp, YouTube, phone and files."))
+            else->reply(local("আপনার কথা শুনেছি: "+s+"। এই প্রশ্নের জন্য সাধারণ AI সংযোগ এখন নেই।","मैंने सुना: "+s+"। सामान्य AI अभी उपलब्ध नहीं है।","I heard: "+s+". General AI is not available in this version."))
         }
     }
     private fun settings(){
         val box=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(20),dp(10),dp(20),dp(10))}
         val lang=Spinner(this);lang.adapter=ArrayAdapter(this,android.R.layout.simple_spinner_dropdown_item,listOf("বাংলা","हिन्दी","English"));lang.setSelection(listOf("bn-IN","hi-IN","en-IN").indexOf(language).coerceAtLeast(0));box.addView(lang)
-        val key=EditText(this).apply{hint="OpenAI API key (session only)";inputType=129;setText(token);setSingleLine(true)}
-        box.addView(key)
-        box.addView(button("Android permission settings"){launch(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:"+packageName)),"App permissions")})
-        box.addView(button("Speech service settings"){launch(Intent(Settings.ACTION_SETTINGS),"Android settings")})
-        box.addView(text("AI chat is optional and uses your API account. Key is not saved. Wake mode is foreground only.",12f,muted))
-        AlertDialog.Builder(this).setTitle("AMAN Settings").setView(box).setPositiveButton("Save"){_,_->language=listOf("bn-IN","hi-IN","en-IN")[lang.selectedItemPosition];prefs.edit().putString("lang",language).apply();token=key.text.toString().trim();tts?.language=Locale.forLanguageTag(language);status.text="Settings saved"}.setNegativeButton("Cancel",null).show()
-    }
-    private fun online(s:String){
-        if(token.isBlank()){reply(local("এই কমান্ডটি এখন সমর্থিত নয়। AI Chat ব্যবহার করতে Settings-এ API key দিন।","AI Chat के लिए Settings में API key डालें।","Command not supported offline. Set an API key in Settings for AI chat."));return}
-        if(pending){status.text="An AI request is already running";return}
-        pending=true;status.text="ASKING AI…";val k=token;val lang=language
-        thread{
-            val ans=try{
-                val conn=URL("https://api.openai.com/v1/chat/completions").openConnection() as HttpURLConnection
-                try{conn.requestMethod="POST";conn.connectTimeout=15000;conn.readTimeout=30000;conn.doOutput=true;conn.setRequestProperty("Authorization","Bearer "+k);conn.setRequestProperty("Content-Type","application/json")
-                    val body=JSONObject().put("model","gpt-4o-mini").put("messages",JSONArray().put(JSONObject().put("role","system").put("content","You are Aman. Reply concisely in "+lang+". You cannot execute device actions.")).put(JSONObject().put("role","user").put("content",s)))
-                    conn.outputStream.use{it.write(body.toString().toByteArray(Charsets.UTF_8))}
-                    if(conn.responseCode in 200..299)JSONObject(conn.inputStream.bufferedReader().use{it.readText()}).getJSONArray("choices").getJSONObject(0).getJSONObject("message").getString("content") else "AI connection returned HTTP "+conn.responseCode
-                }finally{conn.disconnect()}
-            }catch(e:Exception){"AI connection failed. Check network and key."}
-            runOnUiThread{pending=false;if(!isFinishing&&!isDestroyed)reply(ans)}
-        }
+        box.addView(button("Android permissions"){launch(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:"+packageName)),"App permissions")})
+        box.addView(text("No API key or account required for local commands. Voice depends on Android speech services. General AI chat is unavailable.",12f,muted))
+        AlertDialog.Builder(this).setTitle("AMAN Voice Settings").setView(box).setPositiveButton("Save"){_,_->language=listOf("bn-IN","hi-IN","en-IN")[lang.selectedItemPosition];prefs.edit().putString("lang",language).apply();status.text="Language saved"}.setNegativeButton("Cancel",null).show()
     }
     override fun onResume(){super.onResume();active=true;resumeWake()}
     override fun onPause(){active=false;stopListening();super.onPause()}
